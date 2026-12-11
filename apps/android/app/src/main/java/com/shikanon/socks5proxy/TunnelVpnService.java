@@ -10,10 +10,12 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.ParcelFileDescriptor;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 import com.shikanon.socks5proxy.core.mobile.Client;
 import com.shikanon.socks5proxy.core.mobile.Mobile;
+import com.shikanon.socks5proxy.core.mobile.LegacyProxy;
 
 public final class TunnelVpnService extends VpnService {
     public static final String STOP = "com.shikanon.socks5proxy.STOP";
@@ -22,6 +24,7 @@ public final class TunnelVpnService extends VpnService {
     private final Object lock = new Object();
     private final Handler handler = new Handler(Looper.getMainLooper());
     private Client client;
+    private LegacyProxy proxy;
     private ParcelFileDescriptor tun;
     private long generation;
 
@@ -52,6 +55,11 @@ public final class TunnelVpnService extends VpnService {
     private void connect(String config, long current) {
         Client local = null;
         try {
+            JSONObject profile = new JSONObject(config);
+            if ("proxy".equals(profile.optString("mode"))) {
+                connectProxy(profile, current);
+                return;
+            }
             local = Mobile.newClient(config, fd -> protect((int) fd));
             synchronized (lock) {
                 if (current != generation) { local.close(); return; }
@@ -74,6 +82,7 @@ public final class TunnelVpnService extends VpnService {
                     if (!dns6.isEmpty()) builder.addDnsServer(dns6);
                 }
                 // Without an IPv6 address or DNS, Android blocks this family.
+                restrictApps(builder, profile.optJSONArray("apps"));
                 tun = builder.establish();
                 if (tun == null) throw new IllegalStateException("VPN 授权已撤销");
                 local.attachFD(tun.getFd());
@@ -92,6 +101,50 @@ public final class TunnelVpnService extends VpnService {
                     stopSelf();
                 }
             });
+        }
+    }
+
+    private void connectProxy(JSONObject profile, long current) throws Exception {
+        LegacyProxy local = Mobile.newLegacyProxy(profile.getString("server_addr"),
+            profile.getString("password"), profile.getString("obfs"), fd -> protect((int) fd));
+        synchronized (lock) {
+            if (current != generation) {
+                local.close();
+                return;
+            }
+            proxy = local;
+        }
+        local.check();
+        synchronized (lock) {
+            if (current != generation) return;
+            Builder builder = new Builder()
+                .setSession("Socks5Proxy")
+                .setMtu(1500)
+                .addAddress("192.0.2.54", 32)
+                .addRoute("0.0.0.0", 0)
+                .addDnsServer("192.0.2.53")
+                .setBlocking(false);
+            restrictApps(builder, profile.optJSONArray("apps"));
+            tun = builder.establish();
+            if (tun == null) throw new IllegalStateException("VPN 授权已撤销");
+            local.start(tun.getFd());
+            status = "已连接 · 现有代理节点";
+        }
+        handler.post(() -> {
+            synchronized (lock) {
+                if (current == generation) showNotification(status);
+            }
+        });
+    }
+
+    private void restrictApps(Builder builder, JSONArray apps) throws Exception {
+        if (apps == null) {
+            builder.addDisallowedApplication(getPackageName());
+            return;
+        }
+        if (apps.length() == 0) throw new IllegalArgumentException("请至少选择一个应用");
+        for (int i = 0; i < apps.length(); i++) {
+            builder.addAllowedApplication(apps.getString(i));
         }
     }
 
@@ -145,6 +198,10 @@ public final class TunnelVpnService extends VpnService {
             if (client != null) {
                 try { client.close(); } catch (Exception ignored) { }
                 client = null;
+            }
+            if (proxy != null) {
+                proxy.close();
+                proxy = null;
             }
             if (tun != null) {
                 try { tun.close(); } catch (Exception ignored) { }
