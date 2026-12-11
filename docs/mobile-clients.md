@@ -22,6 +22,21 @@
 
 初次认证失败不会安装 VPN。暂时断线时保持 VPN 路由，队列有界，拥塞时丢包。服务器改变 IPv4/IPv6 地址、DNS 或 MTU 时，核心终止，应用撤销 VPN，用户需重新连接。手动断开、权限撤销、应用/系统终止也会撤销 VPN；这不等于系统级“始终开启 VPN / 阻止无 VPN 连接”保障。本版本不自动启用 Always-on 或按需连接。
 
+
+Android 还支持「现有代理节点」模式。此模式直接沿用 `-mode proxy` 服务的地址、密码和 `random` / `simple` 混淆。手机通过 Android VPN 收集所选应用的 IPv4 TCP 和 DNS 流量，经现有节点转发。DNS 使用经该节点的 HTTPS 查询。完整 VPN 隧道模式继续支持原有服务端、Token 和 IPv6 设置。
+
+两种模式均可勾选「只代理选定的应用」。可在选择应用时一次加选 YouTube、Chrome、Google Play 服务等已安装的登录相关应用。未选中的应用通过普通网络连接。应用内提供已有节点 JSON 导入，也可以手动填入字段。JSON 结构如下，包含实际密码的配置文件请仅向自己的设备传输。
+
+```json
+{
+  "server_addr": "vpn.example.com:443",
+  "password": "replace-with-your-existing-proxy-password",
+  "obfs": "random"
+}
+```
+
+勾选保存密码后，Android 使用本机 Keystore 中的 AES 密钥封装密码。代理模式继续使用原协议的字节混淆。通用 UDP 和 IPv6 在该模式下不可用。非 DNS 的 UDP 请求会收到端口不可达响应，便于支持回退的客户端改用 TCP。需要承载这些流量时可使用完整 VPN 隧道模式。
+
 ## Android 构建
 
 需要 Go（版本由 `go.mod` 指定）、JDK 17、Gradle 8.11.1、Android command-line tools，以及：

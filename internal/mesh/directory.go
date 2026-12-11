@@ -44,19 +44,19 @@ func contains(values []string, s string) bool {
 func (d *Directory) Handler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.TLS == nil {
-			http.Error(w, "authentication required", 401)
+			http.Error(w, "authentication required", http.StatusUnauthorized)
 			return
 		}
 		id, e := identity(*r.TLS)
 		if e != nil {
-			http.Error(w, "authentication required", 401)
+			http.Error(w, "authentication required", http.StatusUnauthorized)
 			return
 		}
 		d.mu.Lock()
 		defer d.mu.Unlock()
 		member, ok := d.inventory[id]
 		if !ok {
-			http.Error(w, "member not authorized", 403)
+			http.Error(w, "member not authorized", http.StatusForbidden)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
